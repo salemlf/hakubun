@@ -14,6 +14,20 @@ import { AssignmentCollection, Collection } from "../types/Collection";
 import { PreFlattenedSubject } from "../types/Subject";
 import { PreFlattenedAssignment } from "../types/Assignment";
 
+/**
+ * Splits an array into smaller chunks of a specified size
+ * @param array The array to chunk
+ * @param chunkSize The maximum size of each chunk
+ * @returns An array of chunks
+ */
+function chunkArray<T>(array: T[], chunkSize: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < array.length; i += chunkSize) {
+    chunks.push(array.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
 // TODO: make paging "automatic" where no need to add special case for it
 export const WaniKaniAPI = {
   pages: [],
@@ -98,14 +112,27 @@ export const WaniKaniAPI = {
   },
 
   getSubjectsBySubjIDs: async function (ids: number[]) {
-    const url = `${baseUrl}subjects?ids=${ids}`;
+    // Chunk IDs to avoid URL length limits (max ~500 IDs per request)
+    const CHUNK_SIZE = 500;
+    const idChunks = chunkArray(ids, CHUNK_SIZE);
 
-    const subjects: Collection<PreFlattenedSubject>[] =
-      await PagingAPI.iterateOverPages(url, []);
-    const subjectsCombined: PagedData<PreFlattenedSubject> =
-      PagingAPI.combinePages(subjects);
+    // Fetch subjects for each chunk in parallel
+    const chunkPromises = idChunks.map(async (chunk) => {
+      const url = `${baseUrl}subjects?ids=${chunk.join(",")}`;
+      const subjects: Collection<PreFlattenedSubject>[] =
+        await PagingAPI.iterateOverPages(url, []);
+      return PagingAPI.combinePages(subjects);
+    });
 
-    return subjectsCombined;
+    const chunkResults = await Promise.all(chunkPromises);
+
+    // Combine all chunk results into a single PagedData object
+    const combined: PagedData<PreFlattenedSubject> = {
+      data: chunkResults.flatMap((result) => result.data),
+      total: chunkResults.reduce((sum, result) => sum + result.total, 0),
+    };
+
+    return combined;
   },
 
   getAssignmentsBySubjIDs: async function (
